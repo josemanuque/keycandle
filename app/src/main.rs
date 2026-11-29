@@ -38,6 +38,40 @@ use anyhow::Result;
 rust_i18n::i18n!("locales", fallback = "en");
 use device::{Keyboard, CHANNEL_KEYBOARD, CHANNEL_RGB_MATRIX};
 
+/// Restart the keyboard (through its bootloader, as an update does) and wait until it is back.
+fn restart() -> Result<()> {
+    device::Keyboard::open()?.enter_bootloader()?;
+    let start = std::time::Instant::now();
+    let isp = loop {
+        if let Ok(b) = isp::Bootloader::open() {
+            break b;
+        }
+        anyhow::ensure!(start.elapsed().as_secs() < 10, "the keyboard did not reach its bootloader");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    isp.start_firmware()?;
+    let start = std::time::Instant::now();
+    while device::Keyboard::open().is_err() {
+        anyhow::ensure!(start.elapsed().as_secs() < 15, "the keyboard did not come back");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    println!("back after {:.2} s", start.elapsed().as_secs_f32());
+    // Then the state as it settles: [changes, bluetooth, slot, link, battery, flags] and the Mac bits.
+    let kb = device::Keyboard::open()?;
+    let mut last = Vec::new();
+    while start.elapsed().as_secs() < 20 {
+        let state = kb.get(CHANNEL_KEYBOARD, 52, 6).unwrap_or_default();
+        let mac = kb.get(CHANNEL_KEYBOARD, 55, 1).unwrap_or_default();
+        let now = [state[1..].to_vec(), mac].concat();
+        if now != last {
+            println!("{:5.2} s  bluetooth {:?} slot {:?} flags {:?} mac bits {:?}", start.elapsed().as_secs_f32(), now.first(), now.get(1), now.get(4), now.get(5));
+            last = now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     if std::env::args().nth(1).is_some_and(|a| a.starts_with("--") && a != "--page") {
         attach_console();
@@ -48,6 +82,7 @@ fn main() -> Result<()> {
         Some("--releases") => list_releases(),
         Some("--isp-info") => isp_info(),
         Some("--leave-flash-mode") => isp::Bootloader::open()?.start_firmware(),
+        Some("--restart") => restart(),
         Some("--install") => install(std::env::args().nth(2).as_deref()),
         Some("--set") => set_value(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("--get") => get_value(&std::env::args().skip(2).collect::<Vec<_>>()),
