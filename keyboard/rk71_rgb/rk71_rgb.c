@@ -738,6 +738,7 @@ void keyboard_post_init_kb(void) {
     rk71_sleep_init();
     kb_ready  = true;
     boot_time = timer_read32();
+    apply_device_layout(); /* the cable's Win/Mac from the first key (apply_mode() corrects it for Bluetooth) */
     keyboard_post_init_user();
 }
 

@@ -158,16 +158,23 @@ void nvm_dynamic_keymap_update_buffer(uint32_t offset, uint32_t size, uint8_t *d
 }
 
 // ---- Macros, in flash ------------------------------------------------------------------------
-// Two 1 KB sectors at 60-62 KB, below the wear-levelling storage at the top of the 64 KB flash (the
-// firmware ends around 53 KB; tools/build.sh fails the build if it ever reaches this area). An
-// erased SN32 sector reads as zeros: no macros. The chip programs 4-byte words, each once after an
+// 2 KB right below QMK's settings storage (wear levelling: 2 KB that ends one 64-byte sector before
+// the end of the 64 KB flash), so at 59.9-61.9 KB. Until v1.0.3 it sat at 60-62 KB and its last
+// sector was the settings storage's first: erasing the macros broke the settings, so every start
+// reset them (and the macros, which erased that sector again). The firmware ends around 53 KB;
+// tools/build.sh fails the build if it ever reaches this area. An erased SN32 sector reads as zeros:
+// no macros. The chip programs 4-byte words, each once after an
 // erase, so a write that starts at offset 0 (VIA and the Keycandle app rewrite all macros from the
 // start, in 28-byte pieces) erases the area first; after that every word is written once. A later
 // write that would change an already-written word is dropped: there's no RAM for a 1 KB sector copy.
 #include <hal.h>
+#include "wear_leveling_efl_config.h"
 
-#define MACRO_FLASH_OFFSET (60u * 1024u)
 #define MACRO_FLASH_SIZE (2u * 1024u)
+#define SETTINGS_FLASH_OFFSET (FLASH_SIZE - WEAR_LEVELING_EFL_OMIT_LAST_SECTOR_COUNT * SN32_FLASH_SECTOR_SIZE - WEAR_LEVELING_BACKING_SIZE)
+#define MACRO_FLASH_OFFSET (SETTINGS_FLASH_OFFSET - MACRO_FLASH_SIZE)
+_Static_assert(MACRO_FLASH_OFFSET % SN32_FLASH_SECTOR_SIZE == 0, "macros must start on a sector");
+_Static_assert(MACRO_FLASH_OFFSET + MACRO_FLASH_SIZE <= SETTINGS_FLASH_OFFSET, "macros must not share a sector with the settings");
 #define MACRO_FLASH_SECTOR (MACRO_FLASH_OFFSET / SN32_FLASH_SECTOR_SIZE)
 
 void rk71_flash_write_begin(void); // rk71_rgb.c: LEDs off around flash writes (they freeze the chip)
